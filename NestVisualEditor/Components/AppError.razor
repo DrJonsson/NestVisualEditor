@@ -1,0 +1,12 @@
+@using Microsoft.AspNetCore.Components.Web
+
+<div class="app-error">
+    <div class="app-error__title">Unhandled client error</div>
+    <div class="app-error__message">@Exception.GetType().FullName: @Exception.Message</div>
+    <pre>@Exception.StackTrace</pre>
+</div>
+
+@code {
+    [Parameter]
+    public Exception Exception { get; set; } = default!;
+}

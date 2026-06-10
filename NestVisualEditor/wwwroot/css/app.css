@@ -1,0 +1,88 @@
+* {
+    box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+    height: 100%;
+    margin: 0;
+}
+
+body {
+    background: #111111;
+    color: #f5f0e8;
+    font-family: Inter, "Segoe UI", Arial, sans-serif;
+}
+
+button,
+input {
+    font: inherit;
+}
+
+button:focus-visible,
+input:focus-visible,
+.part-arrow-label:focus-visible {
+    outline: 2px solid #ffd166;
+    outline-offset: 2px;
+}
+
+h1:focus {
+    outline: none;
+}
+
+#blazor-error-ui {
+    background: #ffe6a7;
+    bottom: 0;
+    box-shadow: 0 -1px 8px rgba(0, 0, 0, 0.25);
+    color: #191919;
+    display: none;
+    left: 0;
+    padding: 0.6rem 1.25rem 0.7rem 1.25rem;
+    position: fixed;
+    width: 100%;
+    z-index: 1000;
+}
+
+#blazor-error-ui .dismiss {
+    color: #191919;
+    cursor: pointer;
+    position: absolute;
+    right: 0.75rem;
+    text-decoration: none;
+    top: 0.5rem;
+}
+
+.loading-progress {
+    display: block;
+    height: 8rem;
+    margin: 20vh auto 1rem auto;
+    position: relative;
+    width: 8rem;
+}
+
+.loading-progress circle {
+    fill: none;
+    stroke: #333333;
+    stroke-width: 0.6rem;
+    transform: rotate(-90deg);
+    transform-origin: 50% 50%;
+}
+
+.loading-progress circle:last-child {
+    stroke: #75d6c8;
+    stroke-dasharray: calc(3.141 * var(--blazor-load-percentage, 0%) * 0.8), 500%;
+    transition: stroke-dasharray 0.05s ease-in-out;
+}
+
+.loading-progress-text {
+    color: #f5f0e8;
+    font-weight: 700;
+    inset: calc(20vh + 3.25rem) 0 auto 0.2rem;
+    position: absolute;
+    text-align: center;
+}
+
+.loading-progress-text::after {
+    content: var(--blazor-load-percentage-text, "Loading");
+}

@@ -1,0 +1,29 @@
+.app-error {
+    background: #2a1515;
+    border: 1px solid #d35d5d;
+    color: #ffe8e8;
+    font-family: "Segoe UI", Arial, sans-serif;
+    inset: 12px;
+    overflow: auto;
+    padding: 14px;
+    position: fixed;
+    z-index: 2000;
+}
+
+.app-error__title {
+    font-size: 0.95rem;
+    font-weight: 800;
+    margin-bottom: 8px;
+}
+
+.app-error__message {
+    font-size: 0.86rem;
+    margin-bottom: 10px;
+}
+
+.app-error pre {
+    color: #ffd6d6;
+    font-size: 0.74rem;
+    margin: 0;
+    white-space: pre-wrap;
+}

@@ -1,0 +1,449 @@
+@page "/"
+@implements IAsyncDisposable
+@inject NestGenService NestGen
+@inject StructureWorkspaceService Workspace
+@inject DiagramAdapterService DiagramAdapter
+@inject DragDropStoreService DragDrop
+@inject IJSRuntime JSRuntime
+
+<PageTitle>NestGen Visual Editor</PageTitle>
+
+<div class="editor-shell">
+    <header class="editor-toolbar">
+        <div class="editor-brand">
+            <span class="editor-brand__mark">NG</span>
+            <div class="editor-brand__copy">
+                <h1>NestGen Visual Editor</h1>
+                <p>@Workspace.Structures.Count structures / @RelationCount relations</p>
+            </div>
+        </div>
+
+        <div class="editor-actions">
+            <button type="button" @onclick="CreateStructure">New Structure</button>
+            <button type="button" @onclick="AddSimple" disabled="@(Workspace.SelectedNode is null)">Add Simple</button>
+            <button type="button" @onclick="DetachSelected" disabled="@(!CanDetach)">Detach</button>
+            <button type="button" @onclick="RemoveVisualSelected" disabled="@(!HasVisualSelection)">Remove</button>
+            <button type="button" @onclick="SaveSelected" disabled="@(!HasSelection)">Save</button>
+            <button type="button" @onclick="QuerySelected" disabled="@(!HasSelection)">Query</button>
+            <button type="button" @onclick="DeleteSelected" disabled="@(!HasSelection)">Nest Delete</button>
+            <button type="button" @onclick="ClearWorkspace" disabled="@(!Workspace.Structures.Any())">Clear Workspace</button>
+        </div>
+    </header>
+
+    <div class="editor-main">
+        <section class="workspace-surface">
+            <div class="diagram-host" data-workspace-drop="true" style="@DiagramSizeStyle">
+                <svg class="diagram-canvas"
+                     width="@Diagram.Width"
+                     height="@Diagram.Height"
+                     viewBox="@DiagramViewBox"
+                     aria-hidden="true">
+                    <defs>
+                        <marker id="arrowhead" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+                            <path d="M 0 0 L 10 4 L 0 8 z"></path>
+                        </marker>
+                    </defs>
+
+                    @foreach (var part in Diagram.Parts)
+                    {
+                        <line class="@PartArrowClass(part)"
+                              x1="@part.X1"
+                              y1="@part.Y1"
+                              x2="@part.X2"
+                              y2="@part.Y2"></line>
+                    }
+
+                    @foreach (var link in Diagram.Links)
+                    {
+                        <line class="@LinkClass(link)"
+                              x1="@link.X1"
+                              y1="@link.Y1"
+                              x2="@link.X2"
+                              y2="@link.Y2"></line>
+                    }
+
+                    @foreach (var connector in Diagram.Connectors)
+                    {
+                        <circle class="connector-node"
+                                cx="@connector.X"
+                                cy="@connector.Y"
+                                r="@connector.Radius"></circle>
+                    }
+                </svg>
+
+                @foreach (var part in Diagram.Parts)
+                {
+                    <div class="@PartLabelClass(part)"
+                         draggable="true"
+                         data-structure-drag="true"
+                         data-structure-drop="true"
+                         data-structure-id="@part.StructureId"
+                         data-node-id="@part.PartNodeId"
+                         tabindex="0"
+                         style="@PartLabelStyle(part)"
+                         title="@PartTitle(part)"
+                         @onclick="() => Workspace.SelectNode(part.StructureId, part.PartNodeId)">
+                        <span class="part-arrow-label__name">@part.Name</span>
+                        <span class="part-arrow-label__status">@part.Status</span>
+                    </div>
+                }
+
+                @foreach (var simple in Diagram.Simples)
+                {
+                    <div class="@SimpleClass(simple)"
+                         data-structure-id="@simple.StructureId"
+                         data-simple-id="@simple.SimpleId"
+                         style="@SimpleStyle(simple)"
+                         title="@SimpleTitle(simple)"
+                         @onclick="() => Workspace.SelectSimple(simple.StructureId, simple.SimpleId)">
+                        <span class="simple-node__kind">Simple</span>
+                        <span class="simple-node__value">@SimpleValueText(simple)</span>
+                        @if (simple.Matches.Count > 0)
+                        {
+                            <span class="simple-node__matches">@simple.Matches.Count hits</span>
+                        }
+                    </div>
+                }
+
+                @foreach (var match in Diagram.Matches)
+                {
+                    <div class="match-node"
+                         data-structure-id="@match.StructureId"
+                         data-simple-id="@match.SimpleId"
+                         style="@MatchStyle(match)"
+                         title="@MatchTitle(match)">
+                        <span class="match-node__title">@MatchCountText(match)</span>
+                        @foreach (var value in match.Values.Take(VisibleMatchLimit))
+                        {
+                            <code>@value</code>
+                        }
+                        @if (match.Values.Count > VisibleMatchLimit)
+                        {
+                            <span class="match-node__more">+@(match.Values.Count - VisibleMatchLimit) more</span>
+                        }
+                    </div>
+                }
+            </div>
+        </section>
+
+        <PropertyPanel />
+    </div>
+
+    <footer class="@StatusClass">
+        <span>@StatusMessage</span>
+        @if (!string.IsNullOrWhiteSpace(StatusDetail))
+        {
+            <span>@StatusDetail</span>
+        }
+    </footer>
+</div>
+
+@code {
+    private DiagramView Diagram = new();
+    private const int VisibleMatchLimit = 3;
+    private string StatusMessage = "Workspace ready";
+    private string? StatusDetail;
+    private bool LastOperationSucceeded = true;
+    private DotNetObjectReference<Home>? DragDropReference;
+
+    private bool HasSelection => Workspace.SelectedBranchRootNodeId is not null;
+
+    private bool HasVisualSelection => Workspace.SelectedStructure is not null;
+
+    private bool CanDetach =>
+        Workspace.SelectedStructure is { } structure &&
+        Workspace.SelectedBranchRootNodeId is { } branchRootNodeId &&
+        branchRootNodeId != structure.RootNodeId;
+
+    private int RelationCount => Workspace.Structures.Sum(structure => structure.Edges.Count + structure.Simples.Count);
+
+    private string StatusClass => LastOperationSucceeded ? "editor-status" : "editor-status is-error";
+
+    protected override void OnInitialized()
+    {
+        if (!Workspace.Structures.Any())
+        {
+            Workspace.CreateStructure("Part A");
+            Workspace.CreateStructure("Part B");
+        }
+
+        Workspace.Changed += HandleWorkspaceChanged;
+        Workspace.SelectionChanged += HandleSelectionChanged;
+        DragDrop.Completed += HandleDragDropCompleted;
+
+        RefreshDiagram();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        DragDropReference = DotNetObjectReference.Create(this);
+        try
+        {
+            await JSRuntime.InvokeVoidAsync("nestVisualEditorDragDrop.initialize", DragDropReference);
+        }
+        catch (JSException exception)
+        {
+            SetStatus(NestOperationResult.Fail("Drag/drop script was not initialized", exception.Message));
+            StateHasChanged();
+        }
+    }
+
+    private void CreateStructure()
+    {
+        var structure = Workspace.CreateStructure();
+        SetStatus(NestOperationResult.Ok($"Created {structure.Name}"));
+    }
+
+    private void AddSimple()
+    {
+        var simple = Workspace.AddSimpleToSelectedPart();
+        SetStatus(simple is null
+            ? NestOperationResult.Fail("Select a Part before adding a Simple")
+            : NestOperationResult.Ok("Simple added"));
+    }
+
+    private void DetachSelected()
+    {
+        var detached = Workspace.DetachSelectedBranch();
+        SetStatus(detached is null
+            ? NestOperationResult.Fail("Select a child Part to detach")
+            : NestOperationResult.Ok($"Detached {detached.Name}"));
+    }
+
+    private void RemoveVisualSelected()
+    {
+        var removed = Workspace.RemoveSelectedConnectedStructure();
+        SetStatus(removed is null
+            ? NestOperationResult.Fail("Select a Part to remove")
+            : NestOperationResult.Ok($"Removed {removed.Name} from visualizer"));
+    }
+
+    private void SaveSelected()
+    {
+        if (Workspace.SelectedStructure is not { } structure)
+        {
+            return;
+        }
+
+        if (Workspace.SelectedBranchRootNodeId is not { } branchRootNodeId)
+        {
+            return;
+        }
+
+        var result = NestGen.Store(structure, branchRootNodeId);
+        if (result.Success)
+        {
+            Workspace.MarkSaved(structure.Id, branchRootNodeId);
+        }
+
+        SetStatus(result);
+    }
+
+    private void QuerySelected()
+    {
+        if (Workspace.SelectedStructure is not { } structure)
+        {
+            return;
+        }
+
+        if (Workspace.SelectedBranchRootNodeId is not { } branchRootNodeId)
+        {
+            return;
+        }
+
+        var result = NestGen.Query(structure, branchRootNodeId);
+        if (result.Success)
+        {
+            Workspace.MarkQueried(structure.Id, branchRootNodeId);
+        }
+
+        SetStatus(result);
+    }
+
+    private void DeleteSelected()
+    {
+        if (Workspace.SelectedStructure is not { } structure)
+        {
+            return;
+        }
+
+        if (Workspace.SelectedBranchRootNodeId is not { } branchRootNodeId)
+        {
+            return;
+        }
+
+        var result = NestGen.Delete(structure, branchRootNodeId);
+        if (result.Success)
+        {
+            Workspace.RemoveBranch(structure.Id, branchRootNodeId);
+        }
+
+        SetStatus(result);
+    }
+
+    private void ClearWorkspace()
+    {
+        Workspace.Clear();
+        SetStatus(NestOperationResult.Ok("Workspace cleared"));
+    }
+
+    private void HandleWorkspaceChanged()
+    {
+        RefreshDiagram();
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void RefreshDiagram()
+    {
+        Diagram = DiagramAdapter.Build(Workspace.Structures);
+    }
+
+    private void SetStatus(NestOperationResult result)
+    {
+        LastOperationSucceeded = result.Success;
+        StatusMessage = result.Message;
+        StatusDetail = result.Detail;
+    }
+
+    [JSInvokable]
+    public void BeginStructureDrag(string sourceStructureId, string? sourceNodeId)
+    {
+        if (Guid.TryParse(sourceStructureId, out var sourceId) &&
+            Guid.TryParse(sourceNodeId, out var nodeId))
+        {
+            DragDrop.BeginDrag(sourceId, nodeId);
+        }
+    }
+
+    [JSInvokable]
+    public void DropStructure(string sourceStructureId, string? sourceNodeId, string targetStructureId, string? targetNodeId)
+    {
+        if (!Guid.TryParse(sourceStructureId, out var sourceId) ||
+            !Guid.TryParse(sourceNodeId, out var parsedSourceNodeId) ||
+            !Guid.TryParse(targetStructureId, out var targetId))
+        {
+            SetStatus(NestOperationResult.Fail("Invalid drag target"));
+            _ = InvokeAsync(StateHasChanged);
+            return;
+        }
+
+        if (!Guid.TryParse(targetNodeId, out var parsedTargetNodeId))
+        {
+            SetStatus(NestOperationResult.Fail("Drop on a Part to attach a branch"));
+            _ = InvokeAsync(StateHasChanged);
+            return;
+        }
+
+        DragDrop.BeginDrag(sourceId, parsedSourceNodeId);
+        DragDrop.DropOnPart(targetId, parsedTargetNodeId);
+    }
+
+    [JSInvokable]
+    public void MoveStructure(string sourceStructureId, double deltaX, double deltaY)
+    {
+        if (!Guid.TryParse(sourceStructureId, out var sourceId))
+        {
+            SetStatus(NestOperationResult.Fail("Invalid move target"));
+            _ = InvokeAsync(StateHasChanged);
+            return;
+        }
+
+        if (Workspace.MoveStructureBy(sourceId, deltaX, deltaY))
+        {
+            SetStatus(NestOperationResult.Ok("Structure moved"));
+            _ = InvokeAsync(StateHasChanged);
+        }
+        else
+        {
+            SetStatus(NestOperationResult.Fail("Structure move skipped"));
+            _ = InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void HandleSelectionChanged()
+    {
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void HandleDragDropCompleted(NestOperationResult result)
+    {
+        SetStatus(result);
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private string DiagramSizeStyle => $"width: {Diagram.Width}px; height: {Diagram.Height}px;";
+
+    private string DiagramViewBox => $"0 0 {Diagram.Width} {Diagram.Height}";
+
+    private string PartLabelClass(DiagramPartView part)
+    {
+        var selected = Workspace.SelectedNodeId == part.PartNodeId ? "is-selected" : string.Empty;
+        return $"part-arrow-label state-{part.State.ToString().ToLowerInvariant()} {selected}";
+    }
+
+    private static string PartLabelStyle(DiagramPartView part) =>
+        $"left: {part.LabelX}px; top: {part.LabelY}px; width: {part.LabelWidth}px; height: {part.LabelHeight}px;";
+
+    private string PartArrowClass(DiagramPartView part)
+    {
+        var selected = Workspace.SelectedNodeId == part.PartNodeId ? "is-selected" : string.Empty;
+        return $"part-arrow state-{part.State.ToString().ToLowerInvariant()} {selected}";
+    }
+
+    private static string PartTitle(DiagramPartView part) =>
+        $"{part.Name} / {part.Status}";
+
+    private static string LinkClass(DiagramLinkView link) =>
+        link.ParentNodeId == link.ChildNodeId ? "diagram-link diagram-link--matches" : "diagram-link";
+
+    private string SimpleClass(DiagramSimpleView simple)
+    {
+        var selected = Workspace.SelectedSimpleId == simple.SimpleId ? "is-selected" : string.Empty;
+        var empty = string.IsNullOrWhiteSpace(simple.Value) ? "is-empty" : string.Empty;
+        return $"simple-node state-{simple.State.ToString().ToLowerInvariant()} {selected} {empty}";
+    }
+
+    private static string SimpleStyle(DiagramSimpleView simple) =>
+        $"left: {simple.X}px; top: {simple.Y}px; width: {simple.Width}px; height: {simple.Height}px;";
+
+    private static string SimpleTitle(DiagramSimpleView simple) =>
+        string.IsNullOrWhiteSpace(simple.Value)
+            ? "Empty Simple for Query"
+            : $"{simple.Comparison} {simple.Value}";
+
+    private static string SimpleValueText(DiagramSimpleView simple) =>
+        string.IsNullOrWhiteSpace(simple.Value)
+            ? "(empty query)"
+            : $"{simple.Comparison} {simple.Value}";
+
+    private static string MatchStyle(DiagramMatchView match) =>
+        $"left: {match.X}px; top: {match.Y}px; width: {match.Width}px; height: {match.Height}px;";
+
+    private static string MatchTitle(DiagramMatchView match) =>
+        $"{MatchCountText(match)} from query";
+
+    private static string MatchCountText(DiagramMatchView match) =>
+        match.Values.Count == 1 ? "1 match" : $"{match.Values.Count} matches";
+
+    public async ValueTask DisposeAsync()
+    {
+        Workspace.Changed -= HandleWorkspaceChanged;
+        Workspace.SelectionChanged -= HandleSelectionChanged;
+        DragDrop.Completed -= HandleDragDropCompleted;
+
+        try
+        {
+            await JSRuntime.InvokeVoidAsync("nestVisualEditorDragDrop.dispose");
+        }
+        catch (InvalidOperationException)
+        {
+        }
+
+        DragDropReference?.Dispose();
+    }
+}

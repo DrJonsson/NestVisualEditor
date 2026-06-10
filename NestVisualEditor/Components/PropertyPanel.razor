@@ -1,0 +1,170 @@
+@inject StructureWorkspaceService Workspace
+@implements IDisposable
+
+<aside class="property-panel">
+    <div class="property-panel__header">
+        <span>Properties</span>
+    </div>
+
+    @if (Workspace.SelectedStructure is { } structure)
+    {
+        <div class="property-panel__body">
+            @if (Workspace.SelectedNode is { } node)
+            {
+                <div class="property-panel__field">
+                    <label for="part-name">Name</label>
+                    <input id="part-name"
+                           @key="node.Id"
+                           value="@node.Name"
+                           @oninput="RenameSelectedNode" />
+                </div>
+
+                <button type="button" class="property-panel__button" @onclick="AddSimple">Add Simple</button>
+            }
+            else if (Workspace.SelectedSimple is { } simple)
+            {
+                <div class="property-panel__field">
+                    <label for="simple-value">Value</label>
+                    <input id="simple-value"
+                           @key="simple.Id"
+                           placeholder="empty for Query"
+                           value="@simple.Value"
+                           @oninput="UpdateSimpleValue" />
+                </div>
+
+                <div class="property-panel__field">
+                    <label for="simple-comparison">Comparison</label>
+                    <select id="simple-comparison"
+                            @key="simple.Id"
+                            value="@simple.Comparison"
+                            @onchange="UpdateSimpleComparison">
+                        @foreach (var comparison in Enum.GetValues<SimpleComparison>())
+                        {
+                            <option value="@comparison">@comparison</option>
+                        }
+                    </select>
+                </div>
+
+                @if (simple.Matches.Count > 0)
+                {
+                    <div class="property-panel__matches">
+                        <span>Query matches</span>
+                        @foreach (var match in simple.Matches.Take(12))
+                        {
+                            <code>@match</code>
+                        }
+                    </div>
+                }
+                else if (Workspace.SelectedBranchState == StructureState.Queried)
+                {
+                    <div class="property-panel__matches is-empty">
+                        <span>Query matches</span>
+                        <p>No matches returned</p>
+                    </div>
+                }
+            }
+
+            <dl class="property-panel__facts">
+                <div>
+                    <dt>Structure</dt>
+                    <dd>@structure.Name</dd>
+                </div>
+                <div>
+                    <dt>Branch</dt>
+                    <dd>@(Workspace.SelectedBranchRoot?.Name ?? structure.Name)</dd>
+                </div>
+                <div>
+                    <dt>Editor state</dt>
+                    <dd><span class="@StateClass(DisplayState(structure))">@DisplayState(structure)</span></dd>
+                </div>
+                @if (Workspace.SelectedBranchRoot is { } branchRoot)
+                {
+                    <div>
+                        <dt>Part status</dt>
+                        <dd>@structure.GetNodeStatusLabel(branchRoot.Id)</dd>
+                    </div>
+                }
+                <div>
+                    <dt>Branch parts</dt>
+                    <dd>@BranchPartCount(structure)</dd>
+                </div>
+                <div>
+                    <dt>Relations</dt>
+                    <dd>@BranchRelationCount(structure)</dd>
+                </div>
+                <div>
+                    <dt>Simples</dt>
+                    <dd>@BranchSimpleCount(structure)</dd>
+                </div>
+            </dl>
+        </div>
+    }
+    else
+    {
+        <div class="property-panel__empty">No selection</div>
+    }
+</aside>
+
+@code {
+    protected override void OnInitialized()
+    {
+        Workspace.Changed += HandleWorkspaceUpdate;
+        Workspace.SelectionChanged += HandleWorkspaceUpdate;
+    }
+
+    private void HandleWorkspaceUpdate()
+    {
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void RenameSelectedNode(ChangeEventArgs args)
+    {
+        Workspace.RenameSelectedNode(args.Value?.ToString() ?? string.Empty);
+    }
+
+    private void AddSimple()
+    {
+        Workspace.AddSimpleToSelectedPart();
+    }
+
+    private void UpdateSimpleValue(ChangeEventArgs args)
+    {
+        Workspace.UpdateSelectedSimpleValue(args.Value?.ToString() ?? string.Empty);
+    }
+
+    private void UpdateSimpleComparison(ChangeEventArgs args)
+    {
+        if (Enum.TryParse<SimpleComparison>(args.Value?.ToString(), out var comparison))
+        {
+            Workspace.UpdateSelectedSimpleComparison(comparison);
+        }
+    }
+
+    private static string StateClass(StructureState state) => $"state-badge state-{state.ToString().ToLowerInvariant()}";
+
+    private StructureState DisplayState(WorkspaceStructure structure) =>
+        Workspace.SelectedBranchState ?? structure.State;
+
+    private int BranchPartCount(WorkspaceStructure structure) =>
+        Workspace.GetSelectedBranchNodeIds().Count;
+
+    private int BranchRelationCount(WorkspaceStructure structure)
+    {
+        var branchNodeIds = Workspace.GetSelectedBranchNodeIds();
+        return structure.Edges.Count(edge =>
+            branchNodeIds.Contains(edge.ParentNodeId) && branchNodeIds.Contains(edge.ChildNodeId)) +
+            structure.Simples.Count(simple => branchNodeIds.Contains(simple.ParentNodeId));
+    }
+
+    private int BranchSimpleCount(WorkspaceStructure structure)
+    {
+        var branchNodeIds = Workspace.GetSelectedBranchNodeIds();
+        return structure.Simples.Count(simple => branchNodeIds.Contains(simple.ParentNodeId));
+    }
+
+    public void Dispose()
+    {
+        Workspace.Changed -= HandleWorkspaceUpdate;
+        Workspace.SelectionChanged -= HandleWorkspaceUpdate;
+    }
+}
